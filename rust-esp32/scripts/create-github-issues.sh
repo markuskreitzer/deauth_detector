@@ -459,9 +459,64 @@ Implement comprehensive testing strategy including unit tests, integration tests
 ISSUE_EOF
 )"
 
+sleep 1
+
+# Issue 09: GitHub Actions
+echo "Creating Issue 09: GitHub Actions..."
+gh issue create \
+  --title "Issue 09: Rust GitHub Actions CI/CD" \
+  --label "ci,priority:medium" \
+  --body "$(cat <<'ISSUE_EOF'
+## Goal
+
+Set up GitHub Actions workflows for continuous integration of the ESP32 Rust project, including linting, testing, and build verification.
+
+## Priority
+
+**Medium** - Important for code quality and collaboration, but not blocking development.
+
+## Acceptance Criteria
+
+- [ ] Python pylint workflow removed
+- [ ] Rust formatting check (cargo fmt)
+- [ ] Rust linting (cargo clippy)
+- [ ] Unit tests run on host target
+- [ ] ESP32 build compilation verified
+- [ ] Workflow runs on push and pull requests
+- [ ] Build status badge added to README
+- [ ] Caching configured for faster builds
+
+## Workflow Strategy
+
+\`\`\`
+PR Opened → Lint + Test (fast, ~1-2 min) → Review → Merge
+                                                      ↓
+Main Branch ────────────────────────────→ Full ESP32 Build (~10-15 min)
+\`\`\`
+
+**Key Points:**
+- Lite workflow for PRs (fast feedback)
+- Full ESP32 build on main branch only
+- Aggressive caching for ESP toolchain
+- Consider Docker image with pre-installed toolchain for speed
+
+## Estimated Effort
+
+2-3 hours
+
+## Dependencies
+
+- Issue 01 (Project Setup) should be completed
+- Issue 08 (Testing) provides the tests to run
+
+---
+:page_facing_up: Full implementation details: \`rust-esp32/docs/issues/09-github-actions.md\`
+ISSUE_EOF
+)"
+
 echo ""
 echo "=================================================="
-echo "All 8 issues created successfully!"
+echo "All 9 issues created successfully!"
 echo "=================================================="
 echo ""
 echo "Issue Dependency Graph:"
@@ -472,4 +527,5 @@ echo "                    │                    └─► Issue 05 (Pushover) �
 echo "                    │"
 echo "                    ├─► Issue 06 (Config) - can be done in parallel"
 echo "                    ├─► Issue 07 (Error Handling) - can be done in parallel"
-echo "                    └─► Issue 08 (Testing) - after core functionality"
+echo "                    ├─► Issue 08 (Testing) - after core functionality"
+echo "                    └─► Issue 09 (GitHub Actions) - can be done in parallel"
