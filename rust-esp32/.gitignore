@@ -1,0 +1,27 @@
+# Rust/Cargo
+target/
+Cargo.lock
+**/*.rs.bk
+*.pdb
+
+# ESP-IDF
+.embuild/
+.gdb_history
+managed_components/
+sdkconfig
+sdkconfig.old
+build/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
