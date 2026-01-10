@@ -424,7 +424,7 @@ cargo test --lib
 
 # Run integration tests
 echo "Running integration tests..."
-cargo test --test '*'
+cargo test --tests
 
 # Build for ESP32 to verify no compilation errors
 echo "Building for ESP32..."

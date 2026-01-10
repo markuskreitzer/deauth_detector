@@ -243,6 +243,11 @@ fn handle_config_command(config_mgr: &ConfigManager, command: &str) -> anyhow::R
             println!("Configuration updated. Restart to apply changes.");
         }
         Some("reset") => {
+            // Safety: require confirmation for reset
+            println!("WARNING: This will reset all configuration to defaults!");
+            println!("Type 'yes' to confirm:");
+            // In a real implementation, read user input here
+            // For now, this is a placeholder showing the safety pattern
             config_mgr.update(|cfg| *cfg = AppConfig::default())?;
             println!("Configuration reset to defaults");
         }
