@@ -412,34 +412,101 @@ pub fn generate_deauth_frame(
 
 Create `test.sh`:
 
+**IMPORTANT**: Unit tests run on the HOST machine (x86_64/aarch64), not on ESP32. The ESP32 build cannot execute tests - it can only verify compilation.
+
 ```bash
 #!/bin/bash
+set -e  # Exit on first error
 
-echo "Running Deauth Detector Tests"
-echo "=============================="
+echo "========================================"
+echo "Deauth Detector Test Suite"
+echo "========================================"
 
-# Run unit tests
-echo "Running unit tests..."
-cargo test --lib
+# Detect host target
+HOST_TARGET=$(rustc -vV | grep host | awk '{print $2}')
+echo "Host target: $HOST_TARGET"
 
-# Run integration tests
-echo "Running integration tests..."
-cargo test --tests
+# Step 1: Run unit tests on HOST (not ESP32)
+echo ""
+echo "Step 1: Running unit tests on host..."
+echo "--------------------------------------"
+# Tests must run on host - ESP32 target cannot execute tests
+cargo test --lib --target "$HOST_TARGET"
 
-# Build for ESP32 to verify no compilation errors
-echo "Building for ESP32..."
-cargo build --release
+# Step 2: Run integration tests on HOST
+echo ""
+echo "Step 2: Running integration tests on host..."
+echo "--------------------------------------"
+cargo test --tests --target "$HOST_TARGET"
 
-# Check code formatting
-echo "Checking code formatting..."
+# Step 3: Check code formatting
+echo ""
+echo "Step 3: Checking code formatting..."
+echo "--------------------------------------"
 cargo fmt -- --check
 
-# Run clippy for linting
-echo "Running clippy..."
-cargo clippy -- -D warnings
+# Step 4: Run clippy linter (on host target first for faster feedback)
+echo ""
+echo "Step 4: Running clippy linter..."
+echo "--------------------------------------"
+cargo clippy --target "$HOST_TARGET" -- -D warnings
 
-echo "All tests completed!"
+# Step 5: Verify ESP32 build compiles (cannot run tests on ESP32)
+echo ""
+echo "Step 5: Building for ESP32 (compile check only)..."
+echo "--------------------------------------"
+# Source ESP environment if available
+if [ -f "$HOME/export-esp.sh" ]; then
+    source "$HOME/export-esp.sh"
+fi
+
+cargo build --release --target xtensa-esp32-espidf
+
+echo ""
+echo "========================================"
+echo "All tests completed successfully!"
+echo "========================================"
+echo ""
+echo "Next steps:"
+echo "  - Flash to hardware: cargo espflash flash --monitor"
+echo "  - Run hardware tests: see docs/testing/hardware-tests.md"
 ```
+
+**Makefile alternative** (create `Makefile`):
+
+```makefile
+.PHONY: test test-unit test-integration build-esp32 lint fmt check all
+
+HOST_TARGET := $(shell rustc -vV | grep host | awk '{print $$2}')
+
+all: check test build-esp32
+
+test: test-unit test-integration
+
+test-unit:
+	@echo "Running unit tests on host..."
+	cargo test --lib --target $(HOST_TARGET)
+
+test-integration:
+	@echo "Running integration tests on host..."
+	cargo test --tests --target $(HOST_TARGET)
+
+build-esp32:
+	@echo "Building for ESP32..."
+	cargo build --release --target xtensa-esp32-espidf
+
+lint:
+	@echo "Running clippy..."
+	cargo clippy --target $(HOST_TARGET) -- -D warnings
+
+fmt:
+	@echo "Checking formatting..."
+	cargo fmt -- --check
+
+check: fmt lint
+```
+
+Usage: `make test` or `make all`
 
 ## Testing & Validation
 
@@ -499,3 +566,56 @@ None - this is validation of existing functionality.
 - Consider implementing a test mode that cycles through scenarios automatically
 - Keep test data sets small to fit in ESP32 memory
 - Performance tests should run on actual hardware, not simulator
+
+## Background Context
+
+**Testing Architecture:**
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    Test Environment                          │
+├─────────────────────────────────────────────────────────────┤
+│  HOST (x86_64/aarch64)           │  ESP32 Hardware          │
+│  ─────────────────────           │  ─────────────────       │
+│  • Unit tests (cargo test)       │  • Integration tests     │
+│  • Frame parsing logic           │  • WiFi functionality    │
+│  • Detection algorithms          │  • Promiscuous mode      │
+│  • Configuration validation      │  • Pushover API calls    │
+│  • Mock-based HTTP tests         │  • Performance metrics   │
+│                                  │  • Long-duration tests   │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**Conditional Compilation for Tests:**
+
+Use `#[cfg]` attributes to handle platform-specific code:
+
+```rust
+// Code that only compiles/runs on ESP32
+#[cfg(target_os = "espidf")]
+fn esp32_specific_function() {
+    // Uses ESP32-specific APIs
+}
+
+// Mock version for host testing
+#[cfg(not(target_os = "espidf"))]
+fn esp32_specific_function() {
+    // Mock implementation for tests
+}
+
+// Tests that should NOT run on ESP32
+#[cfg(test)]
+#[cfg(not(target_os = "espidf"))]
+mod tests {
+    #[test]
+    fn test_frame_parsing() {
+        // This test runs on host only
+    }
+}
+```
+
+**Why Tests Run on Host:**
+1. ESP32 cannot execute test binaries directly
+2. Host testing provides faster iteration cycles
+3. Business logic (parsing, detection) is platform-independent
+4. Hardware-specific code is tested manually on device

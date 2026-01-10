@@ -24,6 +24,7 @@ This issue implements HTTPS communication with the Pushover API to send push not
 - [ ] Message priority configurable (normal, high, emergency)
 - [ ] Rate limiting prevents excessive API calls
 - [ ] API call latency does not block frame processing
+- [ ] HTTP thread has adequate stack size for TLS operations (8KB+)
 
 ## Implementation Notes
 
@@ -169,7 +170,7 @@ fn init_pushover(user_key: String, api_token: String) {
 }
 
 fn send_deauth_alert(deauth_info: &DeauthInfo, count: usize) {
-    let title = "Deauth Attack Detected";
+    let title = "Deauth Attack Detected".to_string();
     let message = format!(
         "Network under attack!\nBSSID: {}\nTarget: {}\nDeauths: {} in last 10 seconds\nReason Code: {}",
         DeauthInfo::format_mac(&deauth_info.bssid),
@@ -177,18 +178,25 @@ fn send_deauth_alert(deauth_info: &DeauthInfo, count: usize) {
         count,
         deauth_info.reason_code
     );
-    
+
     // Send in separate task to avoid blocking frame processing
-    std::thread::spawn(move || {
-        if let Some(client) = PUSHOVER_CLIENT.lock().unwrap().as_ref() {
-            match client.send_notification(&title, &message) {
-                Ok(_) => log::info!("Alert sent successfully"),
-                Err(e) => log::error!("Failed to send alert: {}", e),
+    // CRITICAL: Use adequate stack size for HTTPS+TLS operations
+    std::thread::Builder::new()
+        .name("pushover_alert".into())
+        .stack_size(8192)  // 8KB minimum for HTTPS+TLS
+        .spawn(move || {
+            if let Ok(guard) = PUSHOVER_CLIENT.lock() {
+                if let Some(ref client) = *guard {
+                    match client.send_notification(&title, &message) {
+                        Ok(_) => log::info!("Alert sent successfully"),
+                        Err(e) => log::error!("Failed to send alert: {}", e),
+                    }
+                } else {
+                    log::error!("Pushover client not initialized");
+                }
             }
-        } else {
-            log::error!("Pushover client not initialized");
-        }
-    });
+        })
+        .expect("Failed to spawn alert thread");
 }
 ```
 
@@ -299,11 +307,46 @@ None - this is a leaf functionality.
 - Pushover free tier has no rate limits, but excessive API calls should still be avoided
 - Emergency priority (2) requires confirmation from user, may not be suitable for automated alerts
 - Consider implementing a local notification queue if Wi-Fi is temporarily unavailable
-- TLS certificate validation requires accurate time; ESP32 should sync time via NTP
-- The ESP32's HTTP client stack size may need adjustment for HTTPS: `CONFIG_ESP_HTTP_CLIENT_STACK_SIZE`
+- **TLS certificate validation requires accurate time** - NTP must be configured (Issue 02)
+- **Thread stack size is critical**: Use `thread::Builder::new().stack_size(8192)` minimum
+- Default thread stack (4KB) is insufficient for HTTPS+TLS and will cause stack overflow
 - Pushover supports HTML formatting in messages for better readability
 - Consider adding sound selection for different alert types
 - Message length limit is 1024 characters; longer messages are truncated
 - API response includes message ID for tracking
 - Rate limiting should coordinate with Issue 04's cooldown logic
 - For production, consider storing failed alerts in flash and retrying later
+- If you see "stack overflow" or random crashes during HTTPS, increase stack size to 12KB
+
+## Background Context
+
+This issue depends on:
+- **Issue 02**: WiFi connection and NTP time sync (required for TLS)
+- **Issue 04**: Deauth detection events trigger alerts
+
+**Prerequisite Check:**
+```rust
+fn verify_prerequisites() -> bool {
+    // Check time is synchronized (required for TLS)
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+
+    // If time is before 2024, NTP hasn't synced
+    if now < 1704067200 {  // 2024-01-01 00:00:00 UTC
+        log::error!("System time not synchronized - TLS will fail!");
+        return false;
+    }
+
+    true
+}
+```
+
+**Thread Stack Sizing Guide:**
+| Operation | Minimum Stack |
+|-----------|---------------|
+| Simple HTTP (no TLS) | 4KB |
+| HTTPS with TLS | 8KB |
+| HTTPS + JSON parsing | 10KB |
+| Conservative/safe | 12KB |

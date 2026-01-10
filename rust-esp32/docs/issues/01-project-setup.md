@@ -179,3 +179,36 @@ All other issues depend on this issue being completed.
 - Windows users should use WSL2 for the best development experience
 - Consider using VS Code with rust-analyzer and ESP-IDF extensions
 - The initial binary size will be relatively large (500KB-1MB) due to ESP-IDF framework
+
+## Background Context
+
+**Project Overview:**
+
+This is a WiFi deauthentication attack detector for ESP32. The device:
+1. Connects to a WiFi network (Issue 02)
+2. Enables promiscuous mode to capture raw 802.11 frames (Issue 03)
+3. Parses frames to detect deauthentication attacks (Issue 04)
+4. Sends push notifications via Pushover API when attacks are detected (Issue 05)
+
+**Issue Dependency Graph:**
+
+```
+Issue 01 (Setup) ─┬─► Issue 02 (WiFi) ─┬─► Issue 03 (Promiscuous) ─► Issue 04 (Detection)
+                  │                    │                                      │
+                  │                    └─► Issue 05 (Pushover) ◄──────────────┘
+                  │
+                  ├─► Issue 06 (Config) - can be done in parallel
+                  ├─► Issue 07 (Error Handling) - can be done in parallel
+                  └─► Issue 08 (Testing) - after core functionality
+```
+
+**Hardware Requirements:**
+- ESP32 development board (ESP32-DevKitC, ESP32-WROOM, etc.)
+- USB cable for programming and power
+- 2.4GHz WiFi network for testing
+- Optional: Second device to generate test traffic
+
+**Recommended ESP32 Variants:**
+- ESP32 (original) - Full support for promiscuous mode
+- ESP32-S3 - Good alternative with more memory
+- Avoid: ESP32-C3/C6 for this project (different WiFi implementation)

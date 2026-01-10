@@ -370,3 +370,50 @@ None - enhances existing functionality.
 - JSON is human-readable but larger than binary formats; consider alternatives if space is tight
 - Configuration validation should run before any hardware initialization
 - Consider adding a factory reset button (GPIO) for emergency config reset
+
+## Background Context
+
+**What This Issue Replaces:**
+
+Currently (in Issues 02-05), credentials and settings are hardcoded:
+
+```rust
+// Before (hardcoded - bad for deployment)
+wifi.set_configuration(&Configuration::Client(ClientConfiguration {
+    ssid: "YourSSID".try_into().unwrap(),
+    password: "YourPassword".try_into().unwrap(),
+    ..Default::default()
+}))?;
+```
+
+After this issue:
+
+```rust
+// After (configurable - good for deployment)
+let config = config_mgr.get();
+wifi.set_configuration(&Configuration::Client(ClientConfiguration {
+    ssid: config.wifi.ssid.as_str().try_into().unwrap(),
+    password: config.wifi.password.as_str().try_into().unwrap(),
+    ..Default::default()
+}))?;
+```
+
+**Configuration Flow:**
+
+```
+Boot → Load NVS → Validate Config → Valid? → Start Application
+                                      │
+                                      └─► Invalid → Enter Config Mode (serial)
+```
+
+**What Gets Configured:**
+| Setting | Description | Example |
+|---------|-------------|---------|
+| wifi.ssid | Network to connect to | "HomeNetwork" |
+| wifi.password | WiFi password | "secret123" |
+| wifi.target_essid | Network to monitor for attacks | "HomeNetwork" |
+| pushover.user_key | Pushover user key | "u..." |
+| pushover.api_token | Pushover API token | "a..." |
+| detection.threshold | Deauths to trigger alert | 3 |
+| detection.window_seconds | Time window | 10 |
+| detection.cooldown_seconds | Cooldown between alerts | 60 |
