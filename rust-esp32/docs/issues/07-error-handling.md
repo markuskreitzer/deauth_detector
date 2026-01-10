@@ -437,3 +437,47 @@ None - enhances all functionality.
 - Log to NVS before restart to preserve crash information
 - Consider implementing exponential backoff for all retry logic
 - The ESP32 has ~320KB of usable RAM; monitor usage carefully
+
+## Background Context
+
+**Why This Issue Matters:**
+
+The deauth detector will run unattended for extended periods. Without proper error handling:
+- WiFi disconnections could leave the device in a broken state
+- Memory leaks could eventually crash the device
+- Pushover API failures could prevent all future alerts
+- Silent failures would make debugging impossible
+
+**Error Categories:**
+
+| Category | Example | Recovery Strategy |
+|----------|---------|-------------------|
+| Transient | WiFi hiccup, API timeout | Retry with backoff |
+| Configuration | Invalid credentials | Enter config mode |
+| Hardware | No WiFi module | Log and halt |
+| Memory | Heap exhausted | Restart device |
+| Logic | Unexpected frame format | Log and continue |
+
+**Integration Points:**
+
+This issue enhances all other issues:
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    Error Handling Layer                      │
+├─────────────────────────────────────────────────────────────┤
+│  Issue 02: WiFi         → WiFiManager with auto-reconnect    │
+│  Issue 03: Promiscuous  → Frame drop detection, statistics   │
+│  Issue 04: Detection    → Graceful handling of malformed     │
+│  Issue 05: Pushover     → Retry logic, offline queue         │
+│  Issue 06: Config       → Validation, fallback to defaults   │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**Recommended Implementation Order:**
+1. Add `thiserror` and define error types (can do first)
+2. Implement logging (early, helps debug everything)
+3. Add watchdog (after main loop exists)
+4. Add WiFi reconnection (after Issue 02)
+5. Add memory monitoring (after system is running)
+6. Add panic handler (last, as safety net)

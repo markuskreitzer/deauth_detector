@@ -22,21 +22,58 @@ This issue implements the core packet capture functionality by enabling promiscu
 - [ ] No significant frame drops under normal load
 - [ ] Promiscuous mode can be enabled/disabled without crashing
 - [ ] Frame buffer properly handled to prevent memory leaks
+- [ ] Frame processing moved out of callback via queue (prevents watchdog resets)
+- [ ] Callback performs minimal work (copy to queue only)
 
 ## Implementation Notes
 
-### Step 1: Enable Promiscuous Mode
+### Step 1: Frame Processing Architecture (Critical)
 
-Add promiscuous mode setup after WiFi initialization:
+**IMPORTANT**: The promiscuous callback runs in the WiFi driver's task context with a limited stack (~3KB). Heavy processing in the callback will cause:
+- Watchdog timer resets
+- Missed frames
+- System instability
+
+**Solution**: Use a queue to move frame data out of the callback for processing in the main task.
+
+```rust
+use std::sync::mpsc::{self, Sender, Receiver};
+use std::sync::Mutex;
+
+// Frame data structure for queue
+#[derive(Clone)]
+pub struct CapturedFrame {
+    pub payload: Vec<u8>,
+    pub rssi: i8,
+    pub channel: u8,
+    pub timestamp: u64,
+    pub frame_type: u8,
+}
+
+// Global sender for the promiscuous callback
+// Using Option<Mutex<Sender>> because callback is C FFI
+static FRAME_SENDER: Mutex<Option<Sender<CapturedFrame>>> = Mutex::new(None);
+
+pub fn init_frame_queue() -> Receiver<CapturedFrame> {
+    let (tx, rx) = mpsc::channel();
+    *FRAME_SENDER.lock().unwrap() = Some(tx);
+    rx
+}
+```
+
+### Step 2: Minimal Callback Implementation
+
+The callback should ONLY copy data and send to queue:
 
 ```rust
 use esp_idf_sys::{
     esp, esp_wifi_set_promiscuous, esp_wifi_set_promiscuous_rx_cb,
     wifi_promiscuous_pkt_t, wifi_promiscuous_pkt_type_t,
+    esp_timer_get_time,
 };
 use std::ffi::c_void;
 
-// Promiscuous mode callback
+// Promiscuous mode callback - KEEP THIS MINIMAL
 unsafe extern "C" fn promiscuous_rx_cb(
     buf: *mut c_void,
     pkt_type: wifi_promiscuous_pkt_type_t,
@@ -44,32 +81,41 @@ unsafe extern "C" fn promiscuous_rx_cb(
     if buf.is_null() {
         return;
     }
-    
+
     let pkt = buf as *const wifi_promiscuous_pkt_t;
     let rx_ctrl = (*pkt).rx_ctrl;
-    
-    // Extract frame data
+
+    // Quick filter: only process management frames (type 0)
+    // This reduces queue pressure significantly
     let payload_len = rx_ctrl.sig_len as usize;
+    if payload_len < 2 {
+        return;
+    }
+
     let payload_ptr = &(*pkt).payload as *const u8;
     let payload = std::slice::from_raw_parts(payload_ptr, payload_len);
-    
-    // Log basic frame info
-    log::debug!(
-        "Frame captured - Type: {:?}, Length: {}, RSSI: {}, Channel: {}",
-        pkt_type,
-        payload_len,
-        rx_ctrl.rssi,
-        rx_ctrl.channel
-    );
-    
-    // Process frame (will be expanded in Issue 04)
-    process_frame(payload, &rx_ctrl);
-}
 
-fn process_frame(payload: &[u8], rx_ctrl: &esp_idf_sys::wifi_pkt_rx_ctrl_t) {
-    // Placeholder - will be implemented in Issue 04
-    if payload.len() > 0 {
-        log::trace!("Processing frame of {} bytes", payload.len());
+    // Check frame type (first byte, bits 2-3)
+    let frame_type = (payload[0] & 0x0C) >> 2;
+    if frame_type != 0 {
+        // Not a management frame, skip
+        return;
+    }
+
+    // Copy payload to owned buffer (required - original buffer is reused)
+    let frame = CapturedFrame {
+        payload: payload.to_vec(),
+        rssi: rx_ctrl.rssi as i8,
+        channel: rx_ctrl.channel as u8,
+        timestamp: esp_timer_get_time() as u64,
+        frame_type: payload[0],
+    };
+
+    // Send to queue - non-blocking, drop if full
+    if let Ok(guard) = FRAME_SENDER.try_lock() {
+        if let Some(ref sender) = *guard {
+            let _ = sender.send(frame); // Ignore errors (queue full)
+        }
     }
 }
 
@@ -77,17 +123,59 @@ fn enable_promiscuous_mode() -> anyhow::Result<()> {
     unsafe {
         // Set promiscuous callback
         esp!(esp_wifi_set_promiscuous_rx_cb(Some(promiscuous_rx_cb)))?;
-        
+
         // Enable promiscuous mode
         esp!(esp_wifi_set_promiscuous(true))?;
-        
+
         log::info!("Promiscuous mode enabled");
     }
     Ok(())
 }
 ```
 
-### Step 2: Configure Promiscuous Filter
+### Step 3: Frame Processing Task
+
+Process frames in a separate task with adequate stack:
+
+```rust
+use std::thread;
+
+fn start_frame_processor(rx: Receiver<CapturedFrame>) {
+    // Spawn with adequate stack size for processing
+    thread::Builder::new()
+        .name("frame_processor".into())
+        .stack_size(8192)  // 8KB stack for frame processing
+        .spawn(move || {
+            log::info!("Frame processor task started");
+
+            for frame in rx {
+                process_frame(&frame);
+
+                // Update statistics
+                FRAME_COUNT.fetch_add(1, Ordering::Relaxed);
+            }
+
+            log::warn!("Frame processor task ended");
+        })
+        .expect("Failed to spawn frame processor");
+}
+
+fn process_frame(frame: &CapturedFrame) {
+    // Log basic frame info (debug level to avoid log spam)
+    log::debug!(
+        "Frame: type=0x{:02X}, len={}, RSSI={}, ch={}",
+        frame.frame_type,
+        frame.payload.len(),
+        frame.rssi,
+        frame.channel
+    );
+
+    // Detailed processing moved to Issue 04
+    // This is where deauth detection will happen
+}
+```
+
+### Step 4: Configure Promiscuous Filter
 
 Set up filtering to capture only management frames initially:
 
@@ -113,7 +201,7 @@ fn configure_promiscuous_filter() -> anyhow::Result<()> {
 }
 ```
 
-### Step 3: Channel Management
+### Step 5: Channel Management
 
 Optionally set a specific channel to monitor:
 
@@ -132,7 +220,7 @@ fn set_wifi_channel(primary: u8) -> anyhow::Result<()> {
 }
 ```
 
-### Step 4: Frame Statistics
+### Step 6: Frame Statistics
 
 Add statistics tracking for monitoring:
 
@@ -151,24 +239,47 @@ fn print_statistics() {
 }
 ```
 
-### Step 5: Integration
+### Step 7: Integration
 
-Update main.rs to enable promiscuous mode after WiFi connection:
+Update main.rs to enable promiscuous mode with queue-based processing:
 
 ```rust
 fn main() -> anyhow::Result<()> {
-    // ... (previous WiFi initialization code)
-    
-    // Enable promiscuous mode
+    esp_idf_sys::link_patches();
+    esp_idf_svc::log::EspLogger::initialize_default();
+
+    log::info!("Starting Deauth Detector");
+
+    // Initialize WiFi (Issue 02)
+    let wifi = init_wifi()?;
+
+    // Initialize NTP (Issue 02)
+    let _sntp = init_ntp()?;
+
+    // Initialize frame queue BEFORE enabling promiscuous mode
+    let frame_rx = init_frame_queue();
+
+    // Start frame processor task
+    start_frame_processor(frame_rx);
+
+    // Configure and enable promiscuous mode
     configure_promiscuous_filter()?;
     enable_promiscuous_mode()?;
-    
+
     log::info!("Deauth detector running in promiscuous mode");
-    
-    // Print statistics periodically
+
+    // Main loop: print statistics and feed watchdog
     loop {
         std::thread::sleep(std::time::Duration::from_secs(10));
         print_statistics();
+
+        // Check heap health
+        let free_heap = unsafe {
+            esp_idf_sys::heap_caps_get_free_size(esp_idf_sys::MALLOC_CAP_8BIT)
+        };
+        if free_heap < 10_000 {
+            log::warn!("Low heap warning: {} bytes free", free_heap);
+        }
     }
 }
 ```
@@ -224,12 +335,24 @@ fn main() -> anyhow::Result<()> {
 
 ## Notes
 
+- **CRITICAL**: Never do heavy processing in the promiscuous callback - use the queue architecture
+- The callback runs in WiFi task context with ~3KB stack - overflow causes silent crashes
 - Promiscuous mode has significant performance implications; careful buffer management is critical
 - ESP32 can capture frames on a single channel at a time; channel hopping requires additional implementation
 - When in station mode, ESP32 may automatically switch channels based on AP
 - Management frames include: Beacon, Probe Request/Response, Association Request/Response, Deauthentication, Disassociation
-- Consider implementing a ring buffer for frame processing if callback processing is slow
 - Frame payload includes the full 802.11 frame including headers
 - RSSI values can be used to estimate distance and filter nearby attacks
 - Promiscuous mode increases power consumption
 - Some ESP32 variants may have different frame buffer sizes
+- Use `try_lock()` in the callback to avoid blocking - it's better to drop frames than deadlock
+- Monitor queue depth to detect if processing can't keep up with capture rate
+
+## Background Context
+
+This issue builds on Issue 02 (WiFi Initialization) and provides the foundation for Issue 04 (Deauth Detection). The queue architecture established here is critical - Issue 04's detection logic will consume frames from this queue.
+
+**Data Flow:**
+```
+WiFi Hardware → Promiscuous Callback → Frame Queue → Frame Processor Task → Detection Logic (Issue 04)
+```
