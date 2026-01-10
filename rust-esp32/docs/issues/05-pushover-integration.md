@@ -298,7 +298,7 @@ None - this is a leaf functionality.
 
 - Pushover free tier has no rate limits, but excessive API calls should still be avoided
 - Emergency priority (2) requires confirmation from user, may not be suitable for automated alerts
-- Consider implementing a local notification queue if WiFi is temporarily unavailable
+- Consider implementing a local notification queue if Wi-Fi is temporarily unavailable
 - TLS certificate validation requires accurate time; ESP32 should sync time via NTP
 - The ESP32's HTTP client stack size may need adjustment for HTTPS: `CONFIG_ESP_HTTP_CLIENT_STACK_SIZE`
 - Pushover supports HTML formatting in messages for better readability

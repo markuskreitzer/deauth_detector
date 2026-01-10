@@ -456,7 +456,7 @@ echo "All tests completed!"
 ### Common Issues
 
 **Issue**: Tests fail on ESP32 but pass on host  
-**Solution**: Some tests may need #[cfg(not(target_os = "espidf"))]
+**Solution**: Some tests may need #[cfg(not(target_os = "esp-idf"))]
 
 **Issue**: Integration tests timeout  
 **Solution**: Increase test timeout or make tests more focused

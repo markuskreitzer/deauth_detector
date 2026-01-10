@@ -410,7 +410,7 @@ fn run_application() -> Result<()> {
 - [ESP-IDF Error Handling](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-guides/error-handling.html)
 - [ESP-IDF Logging](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/system/log.html)
 - [Task Watchdog Timer](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/system/wdts.html)
-- [Rust Error Handling Best Practices](https://doc.rust-lang.org/book/ch09-00-error-handling.html)
+- [Rust Error Handling Best Practices](https://doc.rust-lang.org/book/ch09-error-handling.html)
 
 ## Dependencies
 

@@ -357,7 +357,7 @@ None - enhances existing functionality.
 
 - NVS encryption can be enabled for sensitive data storage
 - Consider implementing a web-based configuration interface for better UX
-- Configuration structure should version-controlled for future migrations
+- Configuration structure should be version-controlled for future migrations
 - Default partition table includes NVS, but custom partitions may be needed for larger configs
 - NVS has wear leveling built-in, but excessive writes should be avoided
 - Consider implementing configuration backup/restore via serial
